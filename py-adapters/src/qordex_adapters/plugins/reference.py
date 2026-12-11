@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import re
 from typing import ClassVar
 
+from qordex_adapters.pqc import classify_algorithm, quantum_vulnerable_finding
 from qordex_adapters.sdk import (
     AdapterMetadata,
     AdapterResult,
@@ -53,23 +55,35 @@ class ReferenceManifestAdapter(BaseAdapter):
         crypto_findings: list[CryptoFinding] = []
         ssh_algo = kv.get("ssh_algo")
         if ssh_algo:
-            is_vuln = any(tok in ssh_algo.upper() for tok in ("RSA", "DSA", "ECDSA"))
-            crypto_findings.append(
-                CryptoFinding(
-                    asset_external_id=ext_id,
-                    protocol="SSH",
-                    algorithm=ssh_algo,
-                    key_size_bits=2048 if "2048" in ssh_algo else None,
-                    pqc_status="quantum_vulnerable" if is_vuln else "pqc_ready",
-                    severity="high" if is_vuln else "info",
-                    remediation=(
-                        "Migrate SSH key exchange to hybrid X25519MLKEM768"
-                        if is_vuln
-                        else "Compliant with PQC baseline"
-                    ),
-                    raw_evidence={"ssh_algo": ssh_algo},
+            size_m = re.search(r"(\d{3,5})", ssh_algo)
+            bits = int(size_m.group(1)) if size_m else None
+            if classify_algorithm(ssh_algo) is not None:
+                crypto_findings.append(
+                    quantum_vulnerable_finding(
+                        asset_external_id=ext_id,
+                        protocol="SSH",
+                        algorithm=ssh_algo,
+                        key_size_bits=bits,
+                        evidence_level="observed",
+                        raw_evidence={"ssh_algo": ssh_algo},
+                    )
                 )
-            )
+            else:
+                is_pqc = re.search(r"ML-?KEM|ML-?DSA|SLH-?DSA", ssh_algo, re.IGNORECASE)
+                crypto_findings.append(
+                    CryptoFinding(
+                        asset_external_id=ext_id,
+                        protocol="SSH",
+                        algorithm=ssh_algo,
+                        key_size_bits=bits,
+                        pqc_status="pqc_ready" if is_pqc else "unknown",
+                        severity="info" if is_pqc else "medium",
+                        remediation="Compliant with PQC baseline" if is_pqc
+                        else "Unrecognized algorithm: classify it manually.",
+                        evidence_level="observed",
+                        raw_evidence={"ssh_algo": ssh_algo},
+                    )
+                )
 
         audit_findings: list[AuditFinding] = []
         if kv.get("telnet_enabled", "false").lower() == "true":

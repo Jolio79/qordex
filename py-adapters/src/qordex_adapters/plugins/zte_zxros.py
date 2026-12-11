@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from typing import ClassVar
 
+from qordex_adapters.pqc import quantum_vulnerable_finding
 from qordex_adapters.sdk import (
     AdapterMetadata,
     AdapterResult,
@@ -12,6 +13,7 @@ from qordex_adapters.sdk import (
     AuditFinding,
     BaseAdapter,
     CryptoFinding,
+    EvidenceLevel,
     ParseContext,
 )
 
@@ -117,18 +119,28 @@ class ZteZxrosAdapter(BaseAdapter):
             )
 
         if "ssh server" in raw_content:
-            bits_m = re.search(r"rsa.*?\b(1024|2048|3072|4096)\b", raw_content, re.IGNORECASE)
-            bits = int(bits_m.group(1)) if bits_m else 2048
+            bits_m = re.search(
+                r"^[^\n]*\brsa\b[^\n]*\b(1024|2048|3072|4096)\b", raw_content,
+                re.IGNORECASE | re.MULTILINE,
+            )
+            if bits_m:
+                bits: int | None = int(bits_m.group(1))
+                algorithm = f"RSA-{bits}"
+                level: EvidenceLevel = "observed"
+            else:
+                bits, algorithm, level = None, "RSA", "inferred"
             crypto_findings.append(
-                CryptoFinding(
+                quantum_vulnerable_finding(
                     asset_external_id=ext_id,
                     protocol="SSH",
-                    algorithm=f"RSA-{bits}",
+                    algorithm=algorithm,
                     key_size_bits=bits,
-                    pqc_status="quantum_vulnerable",
-                    severity="critical" if bits < 2048 else "high",
-                    remediation="Upgrade to >=2048-bit keys and plan hybrid PQC SSH migration.",
-                    raw_evidence={"vendor": "ZTE", "key_bits": bits},
+                    evidence_level=level,
+                    raw_evidence={
+                        "vendor": "ZTE",
+                        "line": bits_m.group(0).strip() if bits_m else None,
+                        "basis": None if bits_m else "SSH server enabled; key size not in export",
+                    },
                 )
             )
 

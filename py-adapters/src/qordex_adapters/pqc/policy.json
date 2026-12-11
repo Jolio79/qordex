@@ -1,0 +1,49 @@
+{
+  "reference": "NIST IR 8547",
+  "title": "Transition to Post-Quantum Cryptography Standards",
+  "reference_url": "https://csrc.nist.gov/pubs/ir/8547/final",
+  "note": "The deadlines apply to every key size. RSA-3072 or ECDSA-P384 is not more quantum-safe than RSA-2048: only the classical minimum (112-bit security) matters before 2030.",
+  "families": {
+    "RSA": {
+      "kind": "signature_or_kem",
+      "deprecated_after": "2030-12-31",
+      "disallowed_after": "2035-12-31",
+      "classical_min_bits": 2048
+    },
+    "DSA": {
+      "kind": "signature",
+      "deprecated_after": "2030-12-31",
+      "disallowed_after": "2035-12-31",
+      "classical_min_bits": 2048
+    },
+    "ECDSA": {
+      "kind": "signature",
+      "deprecated_after": "2030-12-31",
+      "disallowed_after": "2035-12-31",
+      "classical_min_bits": 224
+    },
+    "EDDSA": {
+      "kind": "signature",
+      "deprecated_after": "2030-12-31",
+      "disallowed_after": "2035-12-31",
+      "classical_min_bits": 255
+    },
+    "DH": {
+      "kind": "key_establishment",
+      "deprecated_after": "2030-12-31",
+      "disallowed_after": "2035-12-31",
+      "classical_min_bits": 2048
+    },
+    "ECDH": {
+      "kind": "key_establishment",
+      "deprecated_after": "2030-12-31",
+      "disallowed_after": "2035-12-31",
+      "classical_min_bits": 224
+    }
+  },
+  "targets": {
+    "key_establishment": "ML-KEM (FIPS 203), hybrid first (X25519MLKEM768 for TLS/SSH, RFC 9370 for IKEv2)",
+    "signature": "ML-DSA (FIPS 204) or SLH-DSA (FIPS 205)",
+    "signature_or_kem": "ML-KEM (FIPS 203) for key establishment and ML-DSA (FIPS 204) for signatures"
+  }
+}

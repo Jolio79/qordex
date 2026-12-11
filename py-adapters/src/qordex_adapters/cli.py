@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import argparse
-import os
+import sys
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -14,7 +14,7 @@ from qordex_adapters.reporting import (
     write_reports,
 )
 from qordex_adapters.sdk import AdapterNotFoundError, AdapterRegistry, AdapterResult, ParseContext
-from qordex_adapters.storage import DEFAULT_DB_URL, PostgresStore
+from qordex_adapters.storage import DB_URL_ENV, MissingDatabaseUrlError, PostgresStore
 
 SUPPORTED_SUFFIXES = {".cfg", ".conf", ".txt", ".rsc", ".manifest"}
 
@@ -29,6 +29,20 @@ def collect_target_files(target: Path) -> list[Path]:
             if p.is_file() and p.suffix.lower() in SUPPORTED_SUFFIXES
         )
     raise FileNotFoundError(f"Target path does not exist: {target}")
+
+
+def read_artifact(path: Path) -> tuple[str, str]:
+    """Decode an export without silently dropping bytes.
+
+    UTF-8 (with or without BOM) is tried first. Otherwise the file is decoded
+    as Latin-1, which keeps every byte, and the fallback is recorded in the
+    IPOE event so the reader knows the text may need a second look.
+    """
+    data = path.read_bytes()
+    try:
+        return data.decode("utf-8-sig"), "utf-8"
+    except UnicodeDecodeError:
+        return data.decode("latin-1"), "latin-1 (fallback, not valid UTF-8)"
 
 
 def run_audit_path(
@@ -48,11 +62,12 @@ def run_audit_path(
     skipped: list[SkippedFile] = []
 
     for filepath in files:
-        raw = filepath.read_text(encoding="utf-8", errors="ignore")
+        raw, encoding = read_artifact(filepath)
         ctx = ParseContext(
             actor_identity=actor_identity,
             policy_ref=policy_ref,
             filename=filepath.name,
+            extra={"encoding": encoding} if encoding != "utf-8" else {},
         )
         try:
             results.append(reg.parse_auto(raw, context=ctx))
@@ -107,14 +122,22 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--db-url",
-        default=os.getenv("QORDEX_DB_URL", DEFAULT_DB_URL),
-        help="PostgreSQL connection URL (used only with --persist).",
+        default=None,
+        help=f"PostgreSQL connection URL (used only with --persist). Defaults to ${DB_URL_ENV}.",
     )
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    store: PostgresStore | None = None
+    if args.persist:
+        try:
+            store = PostgresStore(dsn=args.db_url)
+        except MissingDatabaseUrlError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+
     report = run_audit_path(
         args.target,
         actor_identity=args.actor,
@@ -131,8 +154,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         f"pqc_vulnerable={s.pqc_vulnerable_count}"
     )
 
-    if args.persist:
-        store = PostgresStore(dsn=args.db_url)
+    if store is not None:
         db_stats = store.save_results(report.results)
         print(f"PostGIS Persistence OK | {db_stats}")
 

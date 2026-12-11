@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from typing import ClassVar
 
+from qordex_adapters.pqc import quantum_vulnerable_finding
 from qordex_adapters.sdk import (
     AdapterMetadata,
     AdapterResult,
@@ -12,6 +13,7 @@ from qordex_adapters.sdk import (
     AuditFinding,
     BaseAdapter,
     CryptoFinding,
+    EvidenceLevel,
     ParseContext,
 )
 
@@ -126,30 +128,41 @@ class HuaweiVrpAdapter(BaseAdapter):
 
         if "stelnet server enable" in raw_content or "rsa local-key-pair" in raw_content:
             bits_m = re.search(r"rsa local-key-pair[^\n]*\b(1024|2048|3072|4096)\b", raw_content)
-            bits = int(bits_m.group(1)) if bits_m else 2048
+            if bits_m:
+                bits: int | None = int(bits_m.group(1))
+                algorithm = f"RSA-{bits}"
+                level: EvidenceLevel = "observed"
+            else:
+                bits, algorithm, level = None, "RSA", "inferred"
             crypto_findings.append(
-                CryptoFinding(
+                quantum_vulnerable_finding(
                     asset_external_id=ext_id,
                     protocol="SSH/STelnet",
-                    algorithm=f"RSA-{bits}",
+                    algorithm=algorithm,
                     key_size_bits=bits,
-                    pqc_status="quantum_vulnerable",
-                    severity="critical" if bits < 2048 else "high",
-                    remediation="Ensure >=2048-bit keys and track VRP hybrid PQC SSH roadmap.",
-                    raw_evidence={"vendor": "Huawei", "key_bits": bits},
+                    evidence_level=level,
+                    raw_evidence={
+                        "vendor": "Huawei",
+                        "line": bits_m.group(0) if bits_m else None,
+                        "basis": None if bits_m else "STelnet enabled; key size not in export",
+                    },
                 )
             )
 
-        if "netconf" in raw_content.lower():
+        # NETCONF runs over SSH with the device host key: the export does not
+        # show which algorithm it uses, so nothing is claimed beyond that.
+        if re.search(r"^\s*netconf\b", raw_content, re.MULTILINE | re.IGNORECASE):
             crypto_findings.append(
                 CryptoFinding(
                     asset_external_id=ext_id,
                     protocol="NETCONF/SSH",
-                    algorithm="ECDSA-P256",
-                    key_size_bits=256,
-                    pqc_status="quantum_vulnerable",
-                    severity="medium",
-                    remediation="Restrict NETCONF to management VRF and track PQC transport.",
+                    algorithm="SSH host key (not in export)",
+                    key_size_bits=None,
+                    pqc_status="unknown",
+                    severity="info",
+                    remediation="Read the host key algorithm on the device "
+                    "('display ssh server status') and classify it.",
+                    evidence_level="unknown",
                     raw_evidence={"vendor": "Huawei", "service": "netconf"},
                 )
             )
