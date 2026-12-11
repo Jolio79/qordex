@@ -20,6 +20,10 @@ dev = [
 
 [project.entry-points."qordex.adapters"]
 reference = "qordex_adapters.plugins.reference:ReferenceManifestAdapter"
+cisco-ios = "qordex_adapters.plugins.cisco_ios:CiscoIosAdapter"
+huawei-vrp = "qordex_adapters.plugins.huawei_vrp:HuaweiVrpAdapter"
+mikrotik-routeros = "qordex_adapters.plugins.mikrotik_routeros:MikroTikRouterOsAdapter"
+zte-zxros = "qordex_adapters.plugins.zte_zxros:ZteZxrosAdapter"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/qordex_adapters"]
