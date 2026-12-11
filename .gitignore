@@ -7,3 +7,5 @@ __pycache__/
 .env
 .DS_Store
 Thumbs.db
+
+data/catalog/003_load_hardware_catalog.sql
