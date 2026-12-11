@@ -13,6 +13,7 @@ from qordex_adapters.sdk import (
     BaseAdapter,
     CryptoFinding,
     ParseContext,
+    Severity,
 )
 
 
@@ -108,7 +109,7 @@ class CiscoIosAdapter(BaseAdapter):
         if snmp_matches:
             has_default = any(c.lower() in ("public", "private") for c, _ in snmp_matches)
             has_rw = any(mode == "RW" for _, mode in snmp_matches)
-            sev = "critical" if (has_default or has_rw) else "high"
+            sev: Severity = "critical" if (has_default or has_rw) else "high"
             audit_findings.append(
                 AuditFinding(
                     rule_id="QDX-NET-003",
