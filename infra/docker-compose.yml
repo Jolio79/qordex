@@ -4,7 +4,7 @@ services:
   postgres:
     build:
       context: ./postgis
-    image: qordex/postgis-h3:16-3.4
+    image: qordex/postgis-h3:16-3.7
     container_name: qordex-postgis
     profiles: ["core", "all"]
     restart: unless-stopped

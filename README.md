@@ -11,7 +11,7 @@ export QORDEX_DB_URL=postgresql://qordex:<password>@127.0.0.1:5432/qordex
 cd py-adapters && uv run qordex-migrate   # applies infra/migrations/NNNN_*.sql in order
 ```
 
-The image (`infra/postgis/Dockerfile`) is PostGIS 16-3.4 on Debian with the
+The image (`infra/postgis/Dockerfile`) is PostGIS 16-3.7 on Debian with the
 `h3` extension. A database created earlier by the old init scripts is
 marked as up to date once, then upgraded:
 

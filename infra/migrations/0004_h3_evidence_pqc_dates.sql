@@ -6,6 +6,9 @@
 --    categories (ont_cpe, rf_subsystem...) could not be inserted.
 -- 3. Evidence level and NIST IR 8547 dates on findings.
 
+-- A database created with the older PostGIS 3.4 image moves to the 3.7 scripts.
+ALTER EXTENSION postgis UPDATE;
+
 CREATE EXTENSION IF NOT EXISTS h3;
 CREATE EXTENSION IF NOT EXISTS h3_postgis CASCADE;
 
