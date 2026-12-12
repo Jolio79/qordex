@@ -28,3 +28,7 @@ dates live (NIST IR 8547: RSA, ECDSA, EdDSA, DH and ECDH of every size are
 deprecated after 2030-12-31 and disallowed after 2035-12-31). Each crypto
 finding says whether its value was `observed` in the export, `inferred`
 from a vendor default, or `unknown`.
+
+## License
+
+Apache License 2.0, see [LICENSE](LICENSE).
