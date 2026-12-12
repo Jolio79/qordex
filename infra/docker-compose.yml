@@ -2,19 +2,22 @@ name: qordex
 
 services:
   postgres:
-    image: postgis/postgis:16-3.4-alpine
+    build:
+      context: ./postgis
+    image: qordex/postgis-h3:16-3.7
     container_name: qordex-postgis
     profiles: ["core", "all"]
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-qordex}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-qordex_dev_local}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in infra/.env (see infra/.env.example)}
       POSTGRES_DB: ${POSTGRES_DB:-qordex}
     ports:
       - "127.0.0.1:5432:5432"
     volumes:
       - qordex_pgdata:/var/lib/postgresql/data
-      - ./postgres/init:/docker-entrypoint-initdb.d:ro
+    # The schema is no longer created by docker-entrypoint-initdb.d, which only
+    # runs once on an empty volume. Apply it with: qordex-migrate (py-adapters).
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-qordex} -d ${POSTGRES_DB:-qordex}"]
       interval: 10s

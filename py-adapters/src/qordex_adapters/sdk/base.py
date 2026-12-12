@@ -45,29 +45,38 @@ class BaseAdapter(ABC):
         """Parse offline configuration/export text into canonical Qordex records."""
 
     def run_offline(self, raw_content: str, context: ParseContext | None = None) -> AdapterResult:
-        """Execute offline parsing while enforcing IPOE evidence logging."""
+        """Execute offline parsing and always record the engine's own IPOE event.
+
+        The engine writes its event whatever the adapter returns, so a plugin
+        (including a third-party one) cannot replace or skip the evidence of
+        what was parsed. Events the adapter adds are kept alongside it.
+        """
         ctx = context or ParseContext()
         input_hash = compute_sha256(raw_content)
         result = self.parse_offline(raw_content, ctx)
 
-        if not result.ipoe_events:
-            target = result.assets[0].external_id if result.assets else ctx.filename
-            result.ipoe_events.append(
-                IpoeEvent(
-                    actor_identity=ctx.actor_identity,
-                    policy_ref=ctx.policy_ref,
-                    action_type="offline_parse",
-                    target_ref=target,
-                    outcome="allowed",
-                    evidence_hash=input_hash,
-                    details={
-                        "adapter": self.metadata.name,
-                        "adapter_version": self.metadata.version,
-                        "filename": ctx.filename,
-                        "assets_count": len(result.assets),
-                        "crypto_findings_count": len(result.crypto_findings),
-                        "audit_findings_count": len(result.audit_findings),
-                    },
-                )
-            )
+        target = result.assets[0].external_id if result.assets else ctx.filename
+        details: dict[str, Any] = {
+            "adapter": self.metadata.name,
+            "adapter_version": self.metadata.version,
+            "filename": ctx.filename,
+            "assets_count": len(result.assets),
+            "crypto_findings_count": len(result.crypto_findings),
+            "audit_findings_count": len(result.audit_findings),
+            "adapter_events_count": len(result.ipoe_events),
+        }
+        if ctx.extra:
+            details["context"] = ctx.extra
+        result.ipoe_events.insert(
+            0,
+            IpoeEvent(
+                actor_identity=ctx.actor_identity,
+                policy_ref=ctx.policy_ref,
+                action_type="offline_parse",
+                target_ref=target,
+                outcome="allowed",
+                evidence_hash=input_hash,
+                details=details,
+            ),
+        )
         return result

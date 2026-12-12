@@ -31,6 +31,7 @@ class AuditSummary(BaseModel):
     audit_findings_count: int
     crypto_findings_count: int
     pqc_vulnerable_count: int
+    crypto_not_observed_count: int = 0
     findings_by_severity: dict[str, int] = Field(default_factory=dict)
 
 
@@ -67,6 +68,7 @@ def build_report(
         audit_findings_count=len(all_findings),
         crypto_findings_count=len(all_crypto),
         pqc_vulnerable_count=pqc_vuln,
+        crypto_not_observed_count=sum(1 for cf in all_crypto if cf.evidence_level != "observed"),
         findings_by_severity=ordered_sev,
     )
     return AuditRunReport(
@@ -102,6 +104,7 @@ def render_markdown(report: AuditRunReport) -> str:
         f"{s.findings_by_severity.get('high', 0)} |",
         f"| Cryptographic items (CBOM) | {s.crypto_findings_count} |",
         f"| Quantum-vulnerable items (PQC) | {s.pqc_vulnerable_count} |",
+        f"| Crypto items not read in the artifact (to confirm) | {s.crypto_not_observed_count} |",
         "",
         "## Audited Assets",
         "",
@@ -142,14 +145,17 @@ def render_markdown(report: AuditRunReport) -> str:
     else:
         lines.extend(
             [
-                "| Asset | Protocol | Algorithm | PQC Status | Severity | Remediation |",
-                "| :--- | :--- | :--- | :--- | :--- | :--- |",
+                "| Asset | Protocol | Algorithm | Evidence | PQC Status | Disallowed after "
+                "| Severity | Remediation |",
+                "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
             ]
         )
         for c in all_crypto:
             lines.append(
                 f"| `{c.asset_external_id}` | {c.protocol} | `{c.algorithm}` | "
-                f"`{c.pqc_status}` | {c.severity.upper()} | {c.remediation} |"
+                f"`{c.evidence_level}` | `{c.pqc_status}` | "
+                f"{c.pqc_disallowed_after.isoformat() if c.pqc_disallowed_after else '-'} | "
+                f"{c.severity.upper()} | {c.remediation} |"
             )
 
     all_ipoe: list[IpoeEvent] = [e for r in report.results for e in r.ipoe_events]

@@ -12,12 +12,21 @@ import random
 from pathlib import Path
 
 SCALES = {"small": 1, "medium": 3, "large": 8}
+H3_RESOLUTION = 8
+
+
+def h3_sql(asset: dict) -> str:
+    """Real H3 cell computed by the database (h3_postgis), not a made-up string."""
+    return (
+        f"h3_lat_lng_to_cell(ST_SetSRID(ST_MakePoint({asset['lon']}, {asset['lat']}), 4326), "
+        f"{H3_RESOLUTION})::text"
+    )
 
 CRYPTO_PROFILES = [
     ("SSH", "RSA-1024", 1024, "quantum_vulnerable", "critical", "Replace RSA-1024 immediately; plan hybrid ML-KEM + Ed25519"),
     ("SSH", "RSA-2048", 2048, "quantum_vulnerable", "high", "Schedule migration to hybrid X25519MLKEM768 key exchange"),
     ("TLS 1.2", "ECDSA-P256", 256, "quantum_vulnerable", "high", "Upgrade to TLS 1.3 with hybrid PQC key agreement"),
-    ("IPsec IKEv2", "DH-Group14-RSA2048", 2048, "quantum_vulnerable", "high", "Enable RFC 9370 hybrid post-quantum IKEv2"),
+    ("IPsec IKEv2", "DH-MODP-2048", 2048, "quantum_vulnerable", "high", "Enable RFC 9370 hybrid post-quantum IKEv2"),
     ("SNMPv3", "AES-128-SHA1", 128, "quantum_vulnerable", "medium", "Migrate to AES-256-SHA256 and restrict management VRF"),
     ("NETCONF/SSH", "ECDSA-P384", 384, "quantum_vulnerable", "medium", "Track vendor roadmap for hybrid ML-KEM NETCONF transport"),
     ("TLS 1.3", "X25519MLKEM768", 768, "hybrid_transition", "low", "Monitor NIST IR 8547 timeline for full PQC cutover"),
@@ -93,13 +102,11 @@ def generate(scale: str, seed: int, reset: bool) -> tuple[str, dict[str, int]]:
         if atype != "site":
             lon = round(lon + rng.uniform(-0.0008, 0.0008), 5)
             lat = round(lat + rng.uniform(-0.0008, 0.0008), 5)
-        h3_mock = f"87{hashlib.md5(ext_id.encode()).hexdigest()[:13]}"
         rec = {
             "external_id": ext_id,
             "name": name,
             "asset_type": atype,
             "mgmt_ip": mgmt_ip,
-            "h3_index": h3_mock,
             "lon": lon,
             "lat": lat,
             "metadata": metadata,
@@ -416,11 +423,12 @@ def generate(scale: str, seed: int, reset: bool) -> tuple[str, dict[str, int]]:
             out.append(
                 "INSERT INTO assets (external_id, name, asset_type, model, h3_index, geom, metadata) VALUES ("
                 f"{sql_str(a['external_id'])}, {sql_str(a['name'])}, 'site', {sql_str(a['site_tier'])}, "
-                f"{sql_str(a['h3_index'])}, ST_SetSRID(ST_MakePoint({a['lon']}, {a['lat']}), 4326), {sql_json(a['metadata'])}"
+                f"{h3_sql(a)}, ST_SetSRID(ST_MakePoint({a['lon']}, {a['lat']}), 4326), {sql_json(a['metadata'])}"
                 ") ON CONFLICT (external_id) DO NOTHING;"
             )
         else:
-            order_clause = f"md5({sql_str(f'{seed}:{a[\"external_id\"]}')} || ':' || hc.id::text)"
+            seed_key = f"{seed}:{a['external_id']}"
+            order_clause = f"md5({sql_str(seed_key)} || ':' || hc.id::text)"
             if a["prefer_spec_key"] and a["prefer_spec_val"]:
                 order_clause = (
                     f"CASE WHEN hc.specs->>{sql_str(a['prefer_spec_key'])} = {sql_str(a['prefer_spec_val'])} "
@@ -431,7 +439,7 @@ def generate(scale: str, seed: int, reset: bool) -> tuple[str, dict[str, int]]:
                 "INSERT INTO assets (external_id, name, asset_type, catalog_id, vendor, model, os_version, mgmt_ip, h3_index, geom, metadata) "
                 f"SELECT {sql_str(a['external_id'])}, {sql_str(a['name'])}, {sql_str(a['asset_type'])}, "
                 "hc.id, hc.vendor, hc.model, COALESCE(hc.default_os, 'Vendor-OS'), "
-                f"{ip_sql}, {sql_str(a['h3_index'])}, ST_SetSRID(ST_MakePoint({a['lon']}, {a['lat']}), 4326), {sql_json(a['metadata'])} "
+                f"{ip_sql}, {h3_sql(a)}, ST_SetSRID(ST_MakePoint({a['lon']}, {a['lat']}), 4326), {sql_json(a['metadata'])} "
                 f"FROM (SELECT id, vendor, model, default_os FROM hardware_catalog WHERE category_code = {sql_str(a['asset_type'])} "
                 f"ORDER BY {order_clause} LIMIT 1) hc "
                 "ON CONFLICT (external_id) DO NOTHING;"

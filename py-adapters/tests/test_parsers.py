@@ -58,7 +58,8 @@ def test_auto_detect_and_audit_synthetic_configs(
     assert len(result.audit_findings) >= min_findings
     assert any(f.rule_id == "QDX-NET-001" for f in result.audit_findings)
     assert len(result.crypto_findings) >= 1
-    assert all(c.pqc_status == "quantum_vulnerable" for c in result.crypto_findings)
+    assert any(c.pqc_status == "quantum_vulnerable" for c in result.crypto_findings)
+    assert all(c.pqc_status in ("quantum_vulnerable", "unknown") for c in result.crypto_findings)
     assert len(result.ipoe_events) == 1
     assert result.ipoe_events[0].evidence_hash.startswith("sha256:")
 

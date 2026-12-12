@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from typing import ClassVar
 
+from qordex_adapters.pqc import quantum_vulnerable_finding
 from qordex_adapters.sdk import (
     AdapterMetadata,
     AdapterResult,
@@ -127,16 +128,33 @@ class MikroTikRouterOsAdapter(BaseAdapter):
                 )
             )
 
+        # RouterOS only exports host-key-type / host-key-size when they differ
+        # from the defaults, so an absent value is a vendor default to confirm.
+        ssh_block = re.search(r"^/ip ssh\s*\n((?:(?!/)[^\n]*\n?)*)", raw_content, re.MULTILINE)
+        ssh_text = ssh_block.group(1) if ssh_block else ""
+        type_m = re.search(r"host-key-type=(\S+)", ssh_text)
+        size_m = re.search(r"host-key-size=(\d+)", ssh_text)
+        key_type = type_m.group(1).lower() if type_m else "rsa"
+        bits: int | None
+        if key_type == "ed25519":
+            algorithm, bits = "Ed25519", 255
+        else:
+            bits = int(size_m.group(1)) if size_m else None
+            algorithm = f"RSA-{bits}" if bits else "RSA"
         crypto_findings.append(
-            CryptoFinding(
+            quantum_vulnerable_finding(
                 asset_external_id=ext_id,
                 protocol="SSH",
-                algorithm="RSA-2048" if not strong_crypto else "ECDSA/RSA-2048",
-                key_size_bits=2048,
-                pqc_status="quantum_vulnerable",
-                severity="high",
-                remediation="Enforce strong-crypto=yes and monitor RouterOS PQC SSH support.",
-                raw_evidence={"vendor": "MikroTik", "strong_crypto": strong_crypto},
+                algorithm=algorithm,
+                key_size_bits=bits,
+                evidence_level="observed" if type_m and (size_m or key_type == "ed25519")
+                else "inferred",
+                raw_evidence={
+                    "vendor": "MikroTik",
+                    "strong_crypto": strong_crypto,
+                    "host_key_type": type_m.group(1) if type_m else None,
+                    "host_key_size": size_m.group(1) if size_m else None,
+                },
             )
         )
 

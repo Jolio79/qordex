@@ -24,6 +24,55 @@ jobs:
       - name: Run tests
         run: uv run pytest
 
+  database:
+    # Builds the PostGIS + h3 image, applies the migrations twice (the second
+    # run must change nothing) and persists an audit of the synthetic configs.
+    runs-on: ubuntu-latest
+    env:
+      POSTGRES_PASSWORD: ci_only_not_a_secret
+      QORDEX_DB_URL: postgresql://qordex:ci_only_not_a_secret@127.0.0.1:5432/qordex
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v4
+      - name: Build PostGIS + h3 image
+        run: docker build -t qordex/postgis-h3:ci infra/postgis
+      - name: Start database
+        run: |
+          docker run -d --name qordex-db \
+            -e POSTGRES_USER=qordex -e POSTGRES_DB=qordex \
+            -e POSTGRES_PASSWORD="$POSTGRES_PASSWORD" \
+            -p 127.0.0.1:5432:5432 qordex/postgis-h3:ci
+          for i in $(seq 1 60); do
+            docker exec qordex-db pg_isready -h 127.0.0.1 -U qordex -d qordex && exit 0
+            sleep 2
+          done
+          docker logs qordex-db
+          exit 1
+      - name: Install adapters
+        working-directory: py-adapters
+        run: uv sync --dev
+      - name: Apply migrations
+        working-directory: py-adapters
+        run: |
+          uv run qordex-migrate
+          uv run qordex-migrate | tee second-run.txt
+          grep -q "none, up to date" second-run.txt
+      - name: Check h3 and PostGIS together
+        run: |
+          docker exec qordex-db psql -U qordex -d qordex -v ON_ERROR_STOP=1 \
+            -c "SELECT h3_lat_lng_to_cell(ST_SetSRID(ST_MakePoint(11.5021, 3.848), 4326), 8);" \
+            -c "SELECT version, name FROM schema_migrations ORDER BY version;"
+      - name: Audit synthetic configs and persist
+        working-directory: py-adapters
+        run: |
+          uv run qordex-audit ../data/synthetic/configs --persist
+          docker exec qordex-db psql -U qordex -d qordex -v ON_ERROR_STOP=1 -tA \
+            -c "SELECT count(*) FROM crypto_findings WHERE pqc_disallowed_after = DATE '2035-12-31';" \
+            | grep -qv '^0$'
+      - name: Database logs on failure
+        if: failure()
+        run: docker logs qordex-db || true
+
   rust-core:
     runs-on: ubuntu-latest
     defaults:

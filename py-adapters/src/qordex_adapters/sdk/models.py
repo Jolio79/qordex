@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import hashlib
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -11,6 +11,9 @@ from pydantic import BaseModel, Field
 Severity = Literal["critical", "high", "medium", "low", "info"]
 PqcStatus = Literal["quantum_vulnerable", "hybrid_transition", "pqc_ready", "unknown"]
 IpoeOutcome = Literal["allowed", "denied", "dry_run_ok", "failed"]
+# observed: the value was read in the artifact; inferred: a vendor default or
+# a deduction, to confirm on the device; unknown: not visible in the artifact.
+EvidenceLevel = Literal["observed", "inferred", "unknown"]
 Capability = Literal[
     "offline_config_parse",
     "cbom_extract",
@@ -57,6 +60,10 @@ class CryptoFinding(BaseModel):
     pqc_status: PqcStatus
     severity: Severity
     remediation: str
+    evidence_level: EvidenceLevel = "unknown"
+    pqc_deprecated_after: date | None = None
+    pqc_disallowed_after: date | None = None
+    pqc_reference: str | None = None
     raw_evidence: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -68,6 +75,7 @@ class AuditFinding(BaseModel):
     title: str
     description: str
     remediation: str
+    evidence_level: EvidenceLevel = "observed"
     evidence: dict[str, Any] = Field(default_factory=dict)
 
 

@@ -21,6 +21,7 @@ dev = [
 
 [project.scripts]
 qordex-audit = "qordex_adapters.cli:main"
+qordex-migrate = "qordex_adapters.migrate:main"
 
 [project.entry-points."qordex.adapters"]
 reference = "qordex_adapters.plugins.reference:ReferenceManifestAdapter"

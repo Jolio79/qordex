@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from typing import ClassVar
 
+from qordex_adapters.pqc import quantum_vulnerable_finding
 from qordex_adapters.sdk import (
     AdapterMetadata,
     AdapterResult,
@@ -15,6 +16,26 @@ from qordex_adapters.sdk import (
     ParseContext,
     Severity,
 )
+
+# RFC 3526 / RFC 5903 / RFC 5114 Diffie-Hellman groups used by IKE.
+_IKE_GROUPS: dict[int, tuple[str, int]] = {
+    1: ("DH-MODP-768", 768),
+    2: ("DH-MODP-1024", 1024),
+    5: ("DH-MODP-1536", 1536),
+    14: ("DH-MODP-2048", 2048),
+    15: ("DH-MODP-3072", 3072),
+    16: ("DH-MODP-4096", 4096),
+    19: ("ECDH-P256", 256),
+    20: ("ECDH-P384", 384),
+    21: ("ECDH-P521", 521),
+    24: ("DH-MODP-2048-256", 2048),
+}
+
+
+def _ike_group_algorithm(group: int | None) -> tuple[str, int | None]:
+    if group is None:
+        return "DH (group not set in the export)", None
+    return _IKE_GROUPS.get(group, (f"DH-Group{group}", None))
 
 
 class CiscoIosAdapter(BaseAdapter):
@@ -152,36 +173,94 @@ class CiscoIosAdapter(BaseAdapter):
                 )
             )
 
-        # Cryptographic / PQC inventory (CBOM)
+        # Cryptographic / PQC inventory (CBOM).
+        # A running-config does not contain the SSH host key itself: only
+        # "crypto key generate rsa modulus N" (sometimes kept in exports) shows
+        # its size. Without it, the size is not invented: it is left unknown
+        # and the finding is marked as inferred.
         if ssh_m or "crypto key" in raw_content:
-            rsa_m = re.search(r"modulus\s+(\d+)", raw_content)
-            bits = int(rsa_m.group(1)) if rsa_m else 2048
+            rsa_m = re.search(r"crypto key generate rsa[^\n]*modulus\s+(\d+)", raw_content)
+            ec_m = re.search(r"crypto key generate ec keysize\s+(\d+)", raw_content)
+            if rsa_m:
+                bits = int(rsa_m.group(1))
+                crypto_findings.append(
+                    quantum_vulnerable_finding(
+                        asset_external_id=ext_id,
+                        protocol="SSH",
+                        algorithm=f"RSA-{bits}",
+                        key_size_bits=bits,
+                        evidence_level="observed",
+                        raw_evidence={"vendor": "Cisco", "line": rsa_m.group(0)},
+                    )
+                )
+            elif ec_m:
+                bits = int(ec_m.group(1))
+                crypto_findings.append(
+                    quantum_vulnerable_finding(
+                        asset_external_id=ext_id,
+                        protocol="SSH",
+                        algorithm=f"ECDSA-P{bits}",
+                        key_size_bits=bits,
+                        evidence_level="observed",
+                        raw_evidence={"vendor": "Cisco", "line": ec_m.group(0)},
+                    )
+                )
+            else:
+                crypto_findings.append(
+                    quantum_vulnerable_finding(
+                        asset_external_id=ext_id,
+                        protocol="SSH",
+                        algorithm="RSA",
+                        key_size_bits=None,
+                        evidence_level="inferred",
+                        raw_evidence={
+                            "vendor": "Cisco",
+                            "basis": "SSH enabled; host key type and size not in the export "
+                            "(IOS default host key is RSA)",
+                        },
+                    )
+                )
+
+        for policy_m in re.finditer(
+            r"^crypto isakmp policy\s+\S+\s*\n((?:[ \t]+[^\n]*\n?)*)", raw_content, re.MULTILINE
+        ):
+            body = policy_m.group(1)
+            group_m = re.search(r"^\s+group\s+(\d+)", body, re.MULTILINE)
+            auth_m = re.search(r"^\s+authentication\s+(\S+)", body, re.MULTILINE)
+            group = int(group_m.group(1)) if group_m else None
+            algorithm, ike_bits = _ike_group_algorithm(group)
             crypto_findings.append(
-                CryptoFinding(
+                quantum_vulnerable_finding(
                     asset_external_id=ext_id,
-                    protocol="SSH",
-                    algorithm=f"RSA-{bits}",
-                    key_size_bits=bits,
-                    pqc_status="quantum_vulnerable",
-                    severity="critical" if bits < 2048 else "high",
-                    remediation="Upgrade to >=2048/Ed25519 now and plan hybrid ML-KEM transition.",
-                    raw_evidence={"vendor": "Cisco", "key_bits": bits},
+                    protocol="IPsec IKEv1",
+                    algorithm=algorithm,
+                    key_size_bits=ike_bits,
+                    evidence_level="observed" if group_m else "unknown",
+                    raw_evidence={
+                        "vendor": "Cisco",
+                        "dh_group": group,
+                        "authentication": auth_m.group(1) if auth_m else None,
+                    },
                 )
             )
 
-        if re.search(r"^crypto isakmp policy|^crypto ikev2 proposal", raw_content, re.MULTILINE):
-            crypto_findings.append(
-                CryptoFinding(
-                    asset_external_id=ext_id,
-                    protocol="IPsec IKE",
-                    algorithm="DH-Group14-RSA2048",
-                    key_size_bits=2048,
-                    pqc_status="quantum_vulnerable",
-                    severity="high",
-                    remediation="Plan RFC 9370 hybrid post-quantum key exchange for IKEv2.",
-                    raw_evidence={"vendor": "Cisco", "detected": "ipsec_ike"},
+        for prop_m in re.finditer(
+            r"^crypto ikev2 proposal\s+\S+\s*\n((?:[ \t]+[^\n]*\n?)*)", raw_content, re.MULTILINE
+        ):
+            groups = re.findall(r"^\s+group\s+([\d ]+)", prop_m.group(1), re.MULTILINE)
+            numbers: list[int | None] = [int(g) for line in groups for g in line.split()]
+            for group in numbers or [None]:
+                algorithm, ike_bits = _ike_group_algorithm(group)
+                crypto_findings.append(
+                    quantum_vulnerable_finding(
+                        asset_external_id=ext_id,
+                        protocol="IPsec IKEv2",
+                        algorithm=algorithm,
+                        key_size_bits=ike_bits,
+                        evidence_level="observed" if group is not None else "unknown",
+                        raw_evidence={"vendor": "Cisco", "dh_group": group},
+                    )
                 )
-            )
 
         return AdapterResult(
             adapter_name=self.metadata.name,
